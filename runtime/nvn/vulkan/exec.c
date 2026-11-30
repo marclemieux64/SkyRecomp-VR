@@ -4107,8 +4107,9 @@ static void wrist_clear_one(VkCommandBuffer cb, NvnTexture *t) {
 static void wrist_clear(VkCommandBuffer cb) { wrist_clear_one(cb, &g_wrist_tex), wrist_clear_one(cb, &g_wrist_right_tex); }
 
 // A 2D draw of a wrist card's element (vr.c WRIST_*_RECT), by its layout anchor - the draw's model translation in the
-// 1920x1080 layout. 1, the status card: the hearts' row (y < 100, x < 340; the area name's banner, also top left, is
-// all below y 106 there) or by the rupee counter and Fi's prompt (x < 200, y > 740: the rupees' third digit is at
+// 1920x1080 layout. 1, the status card: the hearts' row (y < 100, x < 560: the hearts are 43 apart from x 71 - the 8th
+// at 372 had stayed on the floating HUD under the old x < 340, user 2026-11-27 - so ten fit; the area name's banner,
+// also top left, is all below y 106 there) or by the rupee counter and Fi's prompt (x < 200, y > 740: the rupees' third digit is at
 // 168). 2, the item card: the shield gauge under the hearts (x < 110, y 120..200: measured 73..100, 129..149) and the
 // item slot with ZR Items and R Pouch (x > 1680, y < 430: measured 1708..1824, 119..386). Measured in Link's room and
 // the Earth Temple (SKYRECOMP_HUD_RECTS). 0: neither.
@@ -4117,7 +4118,7 @@ static int hud_wrist_element(void) {
     if (!c0.addr || c0.size != 192) return 0;
     const float *f = (const float *)(uintptr_t)c0.addr;
     const float x = ((f[0] * f[19] + f[3]) * 0.5f + 0.5f) * 1920, y = (0.5f - (f[5] * f[23] + f[7]) * 0.5f) * 1080;
-    if ((y < 100 && x < 340) || (x < 200 && y > 740)) return 1;
+    if ((y < 100 && x < 560) || (x < 200 && y > 740)) return 1;
     if ((x < 110 && y >= 120 && y < 200) || (x > 1680 && y < 430)) return 2;
     return 0;
 }
