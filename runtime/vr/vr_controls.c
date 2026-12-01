@@ -439,6 +439,12 @@ static const BombSample k_underhand[] = {
 // at most), then plays it.
 #define BOMB_ARM_MIN_NS 60000000ull
 #define BOMB_ARM_MAX_NS 800000000ull
+// A roll the game missed (user's log 2026-11-30: raised every time, the recording played every time, taken 2 times in
+// 17 - throws every time): the recording stops dead at its fastest, which the game's frame mostly falls past. So a
+// roll holds that last fast sample BOMB_ROLL_HOLD_NS longer, and a throw or roll not taken is played again while the
+// bomb stays raised, BOMB_TRIES times in all.
+#define BOMB_ROLL_HOLD_NS 50000000ull
+#define BOMB_TRIES 3
 static void bomb_pose(SkyJoyConSensor *s, const BombSample *p, bool moving) {
     for (int c = 0; c < 3; c++) {
         s->gyro[c] = moving ? p->g[c] : 0.0f;
@@ -451,24 +457,31 @@ static void bomb_pose(SkyJoyConSensor *s, const BombSample *p, bool moving) {
 }
 static bool bomb_throw_play(SkyJoyConSensor *s) {
     static uint64_t asked_seen, arm_from, playing_from;
-    static bool over, arming;
-    static int log = -1;
+    static bool over, arming, taken;
+    static int log = -1, tries;
+    static long hold_ms = -1;  // (a roll: its fastest moment held this long - SKYRECOMP_VR_ROLL_HOLD_MS)
     if (log < 0) log = getenv("SKYRECOMP_BOMB_LOG") != NULL;
+    if (hold_ms < 0) hold_ms = getenv("SKYRECOMP_VR_ROLL_HOLD_MS") ? atol(getenv("SKYRECOMP_VR_ROLL_HOLD_MS"))
+                                                                   : (long)(BOMB_ROLL_HOLD_NS / 1000000ull);
+    if (hold_ms < 0) hold_ms = 0;
     extern int player_link_action(void);
     const uint64_t asked = atomic_load(&g_bomb_throw_at), now = SDL_GetTicksNS();
     if (asked && asked != asked_seen) {
         extern float vr_input_right_hand_drop(void);
         const float drop = vr_input_right_hand_drop();
         asked_seen = asked, over = !isfinite(drop) || drop < BOMB_OVERHAND_DROP;
-        arming = true, arm_from = now, playing_from = 0;
+        arming = true, arm_from = now, playing_from = 0, tries = 0;
         if (log) LOG("[bomb] trigger: %s (hand %.2f m below the eyes)\n", over ? "a throw" : "a roll", drop);
     }
     const BombSample *k = over ? k_overhand : k_underhand;
     const int n = over ? (int)(sizeof k_overhand / sizeof k_overhand[0]) : (int)(sizeof k_underhand / sizeof k_underhand[0]);
     if (arming) {
         const int action = player_link_action();
+        static int arm_last = -2;  // (the log: each action the game takes while the bomb is wound up)
+        if (log && action != arm_last) LOG("[bomb] arming %s: action %#x\n", over ? "throw" : "roll", action);
+        arm_last = action;
         if (action == 0x43 && now >= arm_from + BOMB_ARM_MIN_NS) {
-            arming = false, playing_from = now;
+            arming = false, playing_from = now, taken = false;
             if (log) LOG("[bomb] raised (%.0f ms): playing the %s\n", (double)(now - arm_from) / 1e6, over ? "throw" : "roll");
         } else if (now >= arm_from + BOMB_ARM_MAX_NS) {
             arming = false;
@@ -478,13 +491,25 @@ static bool bomb_throw_play(SkyJoyConSensor *s) {
             return true;
         }
     }
-    const float span = k[0].ms;
+    const float span = k[0].ms, hold = over ? 0.0f : (float)hold_ms;
     const float el = playing_from ? (float)((double)(now - playing_from) / 1e6) : 1e9f;
-    if (el <= span + (float)(BOMB_THROW_TAIL_NS / 1000000ull)) {
+    if (playing_from && player_link_action() == 0x41) taken = true;
+    if (el <= span + hold + (float)(BOMB_THROW_TAIL_NS / 1000000ull)) {
         int i = 0;
         while (i < n - 1 && span - k[i + 1].ms <= el) i++;
-        bomb_pose(s, &k[i], el <= span);
+        bomb_pose(s, &k[i], el <= span + hold);
         return true;
+    }
+    // (played, and the game still has the bomb raised without taking it: wind up and play it again)
+    if (playing_from && !taken && tries < BOMB_TRIES - 1 && atomic_load(&g_bomb_held) && player_link_action() == 0x43) {
+        tries++, arming = true, arm_from = now, playing_from = 0;
+        if (log) LOG("[bomb] the game didn't take the %s: again (try %d)\n", over ? "throw" : "roll", tries + 1);
+        bomb_pose(s, &k[0], false);
+        return true;
+    }
+    if (playing_from) {  // (done: no later retry)
+        if (log) LOG("[bomb] the %s %s (try %d)\n", over ? "throw" : "roll", taken ? "was taken" : "wasn't taken", tries + 1);
+        playing_from = 0;
     }
     if (!atomic_load(&g_bomb_held)) return false;
     for (int c = 0; c < 3; c++) s->gyro[c] = 0, s->accel[c] = -s->direction[c * 3 + 2];  // (held still)
