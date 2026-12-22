@@ -2009,13 +2009,20 @@ static void compile_program(void *arg) {
         if (logged++ < 10) LOG("[vr] multiview: shader %llx/%llx not rewritten\n", (unsigned long long)p->code[0], (unsigned long long)p->code[1]);
         free(mvs); free(mfs); atomic_store(&p->state, 2); return;
     }
-    // Sprint dust and water ripples blend a mask (v3) with a sample of the scene (v2).
+    // Dust, impact smoke and ripples sample scene colour (v2) under their masks (v3/v4).
     // Its original v2 comes from a mono screen matrix, which picks up a displaced
     // silhouette in VR. Use this eye's final Vulkan clip position instead. Keeping
     // w through interpolation lets the existing fragment divide recover screen UV.
     const uint64_t effect = vr_requested() && p->code[1] ?
         hmix(1469598103934665603ull, (const void *)(uintptr_t)(p->code[1] + 0x30), 0x200) : 0;
-    if (effect == 0x3cc3bb57a1986947ull || effect == 0x3bb41dfdfcc5cd93ull) {
+    const char *effect_name = NULL;
+    switch (effect) {
+        case 0x3cc3bb57a1986947ull: effect_name = "sprint dust"; break;
+        case 0x3bb41dfdfcc5cd93ull: effect_name = "water ripple"; break;
+        case 0xc09e081d96c2b2e2ull: effect_name = "door dust"; break;
+        case 0x4f92899b6bf37f90ull: effect_name = "impact smoke"; break;
+    }
+    if (effect_name) {
         const char *src = mvs ? mvs : p->vi->msl;
         const char *end = src ? strrchr(src, '}') : NULL;
         const char fix[] = "  v2.xyz = vec3((gl_Position.xy + gl_Position.ww) * 0.5, gl_Position.w);\n}\n";
@@ -2027,7 +2034,7 @@ static void compile_program(void *arg) {
                 memcpy(adjusted + prefix, fix, sizeof fix);
                 free(mvs);
                 mvs = adjusted;
-                LOG("[stereo] %s samples eye-local scene colour\n", effect == 0x3bb41dfdfcc5cd93ull ? "water ripple" : "sprint dust");
+                LOG("[stereo] %s samples eye-local scene colour\n", effect_name);
             }
         }
     }
