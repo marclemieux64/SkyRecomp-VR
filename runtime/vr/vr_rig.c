@@ -533,6 +533,23 @@ static bool direct_pass(void) {
     return false;
 }
 
+// A model can mirror an axis or collapse one dimension even in a direct scene pass.
+// Only use the memory camera when this pass has already drawn its unmodified view.
+// Keep fragment cameras and degenerate blocks with fewer than two independent axes out.
+static bool scene_model_override(bool fragment, bool trusted, float determinant, const float *block) {
+    if (fragment || !trusted || !isfinite(determinant) || determinant > 0.f || !direct_pass()) return false;
+    const float *v = block + 16;
+    for (int i = 0; i < 3; ++i) {
+        const float *a = v + i * 4, *b = v + ((i + 1) % 3) * 4;
+        for (int j = 0; j < 3; ++j) {
+            int k = (j + 1) % 3;
+            float minor = a[j] * b[k] - a[k] * b[j];
+            if (isfinite(minor) && fabsf(minor) > 1e-10f) return true;
+        }
+    }
+    return false;
+}
+
 static bool planar_reflection(const float v[12], const float g[12]) {
     static int off = -1;  // SKYRECOMP_VR_NO_REFLECTION_FIX=1: the earlier behaviour
     if (off < 0) off = getenv("SKYRECOMP_VR_NO_REFLECTION_FIX") != NULL;
@@ -618,7 +635,9 @@ static bool eye_camera(const float mono[28], const float reference[7], const flo
     int pc = -1;
     for (int i = 0; i < PASS_CAMERAS; i++)
         if (pass_camera[i].pass == g_vr_pass_id) pc = i;
-    if (memory && memory_recent() && det3(mono + 16) > 0) game = camera, source = 0;
+    const bool trusted = memory && memory_recent();
+    const float det = det3(mono + 16);
+    if (trusted && (det > 0 || scene_model_override(direct, trusted, det, mono))) game = camera, source = 0;
     else if (sky_vr_is_scene_camera(mono, 28 * sizeof(float))) {
         if (!direct && pc >= 0 && fabsf(mono[5] - 5.0f) < .01f &&
             getenv("SKYRECOMP_VR_MODEL_CAMERA_TRACE") && !same_view(pass_camera[pc].view, mono + 16)) {
@@ -637,12 +656,12 @@ static bool eye_camera(const float mono[28], const float reference[7], const flo
             }
         }
         game = mono + 16, source = 1;
-        if (det3(mono + 16) > 0 && g_vr_pass_id) {
+        if (det > 0 && g_vr_pass_id) {
             if (pc < 0) pc = pass_camera_next, pass_camera_next = (pass_camera_next + 1) % PASS_CAMERAS;
             pass_camera[pc].pass = g_vr_pass_id;
             memcpy(pass_camera[pc].view, mono + 16, sizeof pass_camera[pc].view);
         }
-    } else if (pc >= 0 && det3(mono + 16) > 0) game = pass_camera[pc].view, source = 2;
+    } else if (pc >= 0 && det > 0) game = pass_camera[pc].view, source = 2;
     else return false;
     static int trace = -1;  // SKYRECOMP_VR_CAM_TRACE=1: how often each source is used
     static long counts[3];
