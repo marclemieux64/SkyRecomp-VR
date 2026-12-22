@@ -1856,7 +1856,8 @@ static XrPosef hud_pose(bool map_panel) {
     extern bool vr_menu_pointer_active(void);  // (vr_controls.c: the panel holds still while it is in use)
     extern bool menu_is_open(void), menu_on_vr_panel(void);
     extern bool vr_game_paused_recently(void);  // (vr_controls.c: a closing menu fades out after the pause ends)
-    g_vr_hud_hold = map_panel || vr_menu_pointer_active() || g_cinema || vr_game_paused_recently();  // (a cutscene's screen too)
+    g_vr_hud_hold = menu_is_open() || menu_on_vr_panel() || frame.frozen_used || map_panel ||
+                    vr_menu_pointer_active() || g_cinema || vr_game_paused_recently();
     ComputeHUDQuadMatrixDelta(m, head, NULL, dt);
     memcpy(g_hud_world, m, sizeof g_hud_world);
     g_hud_world_ok = true;
@@ -2152,8 +2153,10 @@ bool vr_eye_panel(int eye, void **image, uint32_t *width, uint32_t *height, uint
     if (quad || eye < 0 || eye > 1 || !frame.begun || !frame.stereo || !frame.acquired || !frame.copied) return false;
     build_layers();
     // The frozen background carries the old eye poses. Compositing a live view into it
-    // would reproject the map twice. Submit its local-space quad separately instead.
-    if (fl.map_panel) return false;
+    // would reproject the HUD twice. Submit the held panel in local space, including
+    // inventory screens and the HUD behind settings. Passive overlays can stay in-eye.
+    if (fl.map_panel || frame.frozen_used || (g_menu_placed && !g_menu_passive) ||
+        (frame.hud_opaque && g_vr_hud_hold)) return false;
     if (!fl.hud || !layer_quad_mvp_eye(eye, &fl.quad_full, false, mvp)) return false;
     fl.panel_in_eyes = true;
     *image = (void *)images[frame.image].image;
