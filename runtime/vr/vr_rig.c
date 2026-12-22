@@ -343,7 +343,16 @@ void vr_rig_begin_frame(void) {
     {
         extern uint64_t renderer_present_count(void), input_zl_frame(void);
         const uint64_t seen = atomic_load(&g_letterbox_frame), zl = input_zl_frame(), now = renderer_present_count();
-        const bool targeting = zl && zl + CUTSCENE_AFTER_ZL >= now;
+        // Door and chest animations own the camera even if ZL is pressed during the shot.
+        // Only disambiguate existing bars. Outside these actions keep the targeting grace period.
+        bool targeting = zl && zl + CUTSCENE_AFTER_ZL >= now;
+        if (targeting && have_eye && g_vr_config.cutscene_camera && seen && seen + CUTSCENE_HOLD_FRAMES >= now) {
+            extern int player_link_action(void);
+            const int action = player_link_action();
+            if (action == 0x77 || action == 0x6f ||  // door
+                action == 0x7d || action == 0x78)    // chest
+                targeting = false;
+        }
         const bool cutscene = have_eye && g_vr_config.cutscene_camera && seen && !targeting &&
                               seen + CUTSCENE_HOLD_FRAMES >= now;
         static bool was, cutscene_theatre;
